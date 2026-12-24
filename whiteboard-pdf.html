@@ -32,7 +32,7 @@ input[type=range]{width:90px}
 .lbl{font-size:12px;color:var(--mut);font-weight:700}
 .prim{background:linear-gradient(135deg,var(--g1),var(--g2));color:#fff;border-color:var(--g2)}
 main{padding:16px;max-width:1500px;margin:0 auto}
-.stage{position:relative;background:#fff;border:1.5px solid var(--line);border-radius:12px;overflow:hidden;margin:0 auto}
+.stage{position:relative;background:#fff;border:1.5px solid var(--line);border-radius:12px;overflow:hidden;margin:0 auto;container-type:inline-size}
 .stage canvas{display:block;width:100%;height:auto}
 .stage canvas.ink{position:absolute;inset:0;height:100%;touch-action:none;cursor:crosshair}
 .stage.grid{background-image:linear-gradient(#e6eee0 1px,transparent 1px),linear-gradient(90deg,#e6eee0 1px,transparent 1px);background-size:25px 25px}
@@ -48,7 +48,14 @@ main{padding:16px;max-width:1500px;margin:0 auto}
 .drop{border:2.5px dashed #c7d6bb;border-radius:16px;background:#fff;padding:70px 20px;text-align:center;color:var(--mut);cursor:pointer;max-width:900px;margin:20px auto}
 .drop.over{border-color:var(--g1);background:#f1f7e8}
 .drop b{display:block;font-size:19px;color:var(--g2);margin-bottom:6px}
-#txt{position:fixed;z-index:60;border:2px solid var(--g1);border-radius:6px;padding:4px 6px;font-family:inherit;min-width:160px;background:#fff}
+#txt{position:fixed;z-index:60;border:2px solid var(--g1);border-radius:6px;padding:2px 6px;font-family:Tahoma,Arial,sans-serif;font-weight:bold;line-height:1.25;min-width:160px;max-width:90vw;background:#fff;resize:none;overflow:auto;white-space:pre}
+.texts{position:absolute;inset:0;pointer-events:none}
+.txt{position:absolute;white-space:pre;font-family:Tahoma,Arial,sans-serif;font-weight:bold;line-height:1.25;touch-action:none;user-select:none;-webkit-user-select:none;cursor:move}
+body.txt-tool .txt{pointer-events:auto}
+body.txt-tool .txt:hover{outline:1.5px dashed var(--g1);outline-offset:3px}
+.txt.sel{outline:2px solid var(--g1)!important;outline-offset:3px}
+#txtBar{position:fixed;z-index:15;display:flex;gap:4px;background:#fff;border:1.5px solid var(--line);border-radius:10px;padding:4px;box-shadow:0 4px 14px rgba(0,0,0,.2)}
+#txtBar button{padding:5px 9px}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:80;padding:16px}
 .modal .box{background:#fff;border-radius:14px;padding:16px;width:min(520px,100%);max-height:80vh;overflow:auto}
 .modal h3{margin:0 0 12px;color:var(--g2)}
@@ -108,7 +115,13 @@ main{padding:16px;max-width:1500px;margin:0 auto}
   </section>
 </main>
 <input type="file" id="pdfFile" accept="application/pdf,.pdf" class="hide">
-<input id="txt" class="hide" placeholder="اكتب ثم Enter">
+<textarea id="txt" class="hide" dir="auto" rows="1" placeholder="اكتب ثم Enter"></textarea>
+<div id="txtBar" class="hide">
+  <button onclick="editSelected()">✏️ تعديل</button>
+  <button onclick="resizeSelected(1/1.2)" title="تصغير النص">A−</button>
+  <button onclick="resizeSelected(1.2)" title="تكبير النص">A+</button>
+  <button onclick="deleteSelected()" title="حذف (Delete)">🗑</button>
+</div>
 <div class="toast" id="toast"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -116,7 +129,7 @@ main{padding:16px;max-width:1500px;margin:0 auto}
 <script>
 if(window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 const $ = id => document.getElementById(id);
-const TOOLS = [['pen','✏️','قلم حر'],['marker','🖍️','قلم تظليل'],['line','📏','خط مستقيم'],['arrow','➜','سهم'],['rect','▭','مربع'],['circle','◯','دائرة'],['triangle','△','مثلث'],['text','T','نص'],['measure','📐','قياس مسافة'],['eraser','🧽','ممحاة']];
+const TOOLS = [['select','✋','تحديد النص وتحريكه وتعديله'],['pen','✏️','قلم حر'],['marker','🖍️','قلم تظليل'],['line','📏','خط مستقيم'],['arrow','➜','سهم'],['rect','▭','مربع'],['circle','◯','دائرة'],['triangle','△','مثلث'],['text','T','نص'],['measure','📐','قياس مسافة'],['eraser','🧽','ممحاة']];
 const COLORS = ['#d32f2f','#1565c0','#2e7d32','#f9a825','#6a1b9a','#111111'];
 let tool='pen', mode='board', active=null, grid=false;
 
@@ -126,6 +139,7 @@ function toast(m){ const t=$('toast'); t.textContent=m; t.classList.add('show');
 class Board{
   constructor(canvas, onChange){
     this.c=canvas; this.x=canvas.getContext('2d'); this.undo=[]; this.redo=[]; this.onChange=onChange;
+    this.texts=[]; this.layer=document.createElement('div'); this.layer.className='texts'; canvas.after(this.layer);
     canvas.addEventListener('pointerdown', e=>this.down(e));
     canvas.addEventListener('pointermove', e=>this.move(e));
     canvas.addEventListener('pointerup', e=>this.up(e));
@@ -134,7 +148,9 @@ class Board{
   pt(e){ const r=this.c.getBoundingClientRect(); return {x:(e.clientX-r.left)*this.c.width/r.width, y:(e.clientY-r.top)*this.c.height/r.height}; }
   scale(){ return this.c.width/this.c.getBoundingClientRect().width; }
   snap(){ return this.x.getImageData(0,0,this.c.width,this.c.height); }
-  push(){ this.undo.push(this.snap()); if(this.undo.length>40) this.undo.shift(); this.redo=[]; }
+  copyTexts(){ return this.texts.map(t=>({...t})); }
+  // inkChanged=false لعمليات النص فقط، حتى لا تُنسخ صورة الرسم كاملة في كل خطوة
+  push(inkChanged=true){ this.undo.push({img:inkChanged?this.snap():null, texts:this.copyTexts()}); if(this.undo.length>40) this.undo.shift(); this.redo=[]; }
   style(){
     const x=this.x, s=+$('size').value*this.scale();
     x.globalCompositeOperation = tool==='eraser' ? 'destination-out' : 'source-over';
@@ -145,11 +161,14 @@ class Board{
   }
   down(e){
     active=this; refreshUndo();
+    if(editor){ e.preventDefault(); editor(true); return; }
+    selectText(null);
+    if(tool==='select') return;
     const p=this.pt(e);
-    if(tool==='text'){ e.preventDefault(); askText(this, p, e); return; }
+    if(tool==='text'){ e.preventDefault(); askText(this, p); return; }
     try{ this.c.setPointerCapture(e.pointerId); }catch(_){}
     if(pinch.active) return;
-    this.push(); this.start=p; this.last=p; this.base=this.snap(); this.drawing=true;
+    this.push(); this.start=p; this.last=p; this.base=this.snap(); this.drawing=true; if(tool==='eraser') this.eraseText(p);
     if(tool==='pen'||tool==='marker'||tool==='eraser'){ this.style(); this.x.beginPath(); this.x.moveTo(p.x,p.y); this.x.lineTo(p.x+.01,p.y); this.x.stroke(); }
   }
   move(e){
@@ -157,7 +176,7 @@ class Board{
     const pts = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     if(tool==='pen'||tool==='eraser'){
       this.style(); const x=this.x; x.beginPath(); x.moveTo(this.last.x,this.last.y);
-      for(const ev of pts){ const p=this.pt(ev); x.lineTo(p.x,p.y); this.last=p; } x.stroke();
+      for(const ev of pts){ const p=this.pt(ev); x.lineTo(p.x,p.y); this.last=p; if(tool==='eraser') this.eraseText(p); } x.stroke();
     } else if(tool==='marker'){
       // يُعاد رسم الخط كاملاً حتى لا تتراكم الشفافية في نقاط التقاطع
       this.path=this.path||[this.start]; for(const ev of pts) this.path.push(this.pt(ev));
@@ -167,7 +186,43 @@ class Board{
       this.x.putImageData(this.base,0,0); this.shape(this.start, this.pt(e), e.shiftKey);
     }
   }
-  cancel(){ if(!this.drawing) return; this.x.putImageData(this.base,0,0); this.undo.pop(); this.drawing=false; this.path=null; this.x.globalAlpha=1; this.x.globalCompositeOperation='source-over'; refreshUndo(); }
+  eraseText(p){
+    const left=this.texts.filter(t=>{ const m=measure(t); return !(p.x>=t.x&&p.x<=t.x+m.w&&p.y>=t.y&&p.y<=t.y+m.h); });
+    if(left.length!==this.texts.length){ this.texts=left; this.renderTexts(); }
+  }
+  renderTexts(){
+    this.layer.replaceChildren(...this.texts.map(t=>{
+      const d=document.createElement('div'); d.className='txt'+(sel&&sel.board===this&&sel.id===t.id?' sel':''); d.dir=isRtl(t.s)?'rtl':'ltr'; d.textContent=t.s; d.dataset.id=t.id;
+      d.style.color=t.color; d.style.fontSize=t.fs/this.c.width*100+'cqw'; this.place(d,t);
+      d.addEventListener('pointerdown', e=>this.textDown(e,d,t)); return d;
+    }));
+    placeBar();
+  }
+  place(d,t){ d.style.left=t.x/this.c.width*100+'%'; d.style.top=t.y/this.c.height*100+'%'; }
+  textDown(e,d,t){
+    e.preventDefault(); active=this; refreshUndo();
+    if(editor){ editor(true); return; }
+    if(pinch.active || this.drag) return;
+    const was=sel&&sel.board===this&&sel.id===t.id, p0=this.pt(e), o={x:t.x,y:t.y};
+    const slop=4*this.scale(); let moved=false;
+    if(!was){ if(sel) sel.board.layer.querySelectorAll('.sel').forEach(n=>n.classList.remove('sel')); sel={board:this,id:t.id}; d.classList.add('sel'); placeBar(); }
+    try{ d.setPointerCapture(e.pointerId); }catch(_){}
+    const mv=ev=>{
+      if(ev.pointerId!==e.pointerId) return;
+      const p=this.pt(ev);
+      if(!moved){ if(Math.hypot(p.x-p0.x,p.y-p0.y)<slop) return; moved=true; this.push(false); $('txtBar').classList.add('hide'); }
+      const m=measure(t), edge=Math.min(m.w,t.fs);
+      t.x=Math.min(this.c.width-edge, Math.max(edge-m.w, o.x+p.x-p0.x)); t.y=Math.min(this.c.height-t.fs, Math.max(0, o.y+p.y-p0.y)); this.place(d,t);
+    };
+    const end=()=>{ d.removeEventListener('pointermove',mv); d.removeEventListener('pointerup',up); d.removeEventListener('pointercancel',abort); this.drag=null; };
+    const abort=()=>{ end(); if(moved){ this.undo.pop(); t.x=o.x; t.y=o.y; this.place(d,t); refreshUndo(); } placeBar(); };
+    // ضغطة أولى تحدد النص، وضغطة على نص محدد تفتحه للتعديل
+    const up=ev=>{ if(ev.pointerId!==e.pointerId) return; end(); if(moved){ this.changed(); placeBar(); } else if(was) editSelected(); };
+    this.drag={abort};
+    d.addEventListener('pointermove',mv); d.addEventListener('pointerup',up); d.addEventListener('pointercancel',abort);
+  }
+  drawTexts(x){ this.texts.forEach(t=>paintText(x,t)); }
+  cancel(){ if(this.drag) this.drag.abort(); if(!this.drawing) return; this.x.putImageData(this.base,0,0); this.texts=this.undo.pop().texts; this.renderTexts(); this.drawing=false; this.path=null; this.x.globalAlpha=1; this.x.globalCompositeOperation='source-over'; refreshUndo(); }
   up(){ if(!this.drawing) return; this.drawing=false; this.path=null; this.x.globalAlpha=1; this.x.globalCompositeOperation='source-over'; this.changed(); }
   shape(a,b,shift){
     this.style(); const x=this.x;
@@ -186,10 +241,15 @@ class Board{
     }
   }
   changed(){ refreshUndo(); this.onChange && this.onChange(); }
-  doUndo(){ if(!this.undo.length) return; this.redo.push(this.snap()); this.x.putImageData(this.undo.pop(),0,0); this.changed(); }
-  doRedo(){ if(!this.redo.length) return; this.undo.push(this.snap()); this.x.putImageData(this.redo.pop(),0,0); this.changed(); }
-  clear(){ this.push(); this.x.clearRect(0,0,this.c.width,this.c.height); this.changed(); }
-  isEmpty(){ const d=this.snap().data; for(let i=3;i<d.length;i+=4) if(d[i]) return false; return true; }
+  restore(from,to){
+    if(!from.length) return; if(this.drag) this.drag.abort();
+    const st=from.pop(); to.push({img:st.img?this.snap():null, texts:this.copyTexts()});
+    if(st.img) this.x.putImageData(st.img,0,0);
+    this.texts=st.texts; this.renderTexts(); this.changed();
+  }
+  doUndo(){ this.restore(this.undo,this.redo); }
+  doRedo(){ this.restore(this.redo,this.undo); }
+  clear(){ this.push(); this.x.clearRect(0,0,this.c.width,this.c.height); this.texts=[]; this.renderTexts(); this.changed(); }
 }
 
 function arrowPath(x,a,b,w){
@@ -202,37 +262,83 @@ function arrowPath(x,a,b,w){
 }
 
 // ═══ أداة النص ═══
-function askText(board, p, e){
-  const t=$('txt'); t.value=''; t.classList.remove('hide');
-  t.style.left=Math.min(e.clientX, innerWidth-180)+'px'; t.style.top=(e.clientY-14)+'px';
-  t.style.color=$('color').value; setTimeout(()=>t.focus(),0);
-  const done = ok => {
-    t.onkeydown=t.onblur=null; t.classList.add('hide');
-    if(!ok || !t.value.trim()) return;
-    board.push(); const x=board.x, fs=(10+ +$('size').value*3)*board.scale();
-    x.globalCompositeOperation='source-over'; x.globalAlpha=1; x.fillStyle=$('color').value; x.font=`bold ${fs}px Tahoma, Arial`; x.textBaseline='middle';
-    t.value.split('\n').forEach((ln,i)=>x.fillText(ln,p.x,p.y+i*fs*1.25)); x.textBaseline='alphabetic';
+// النص يبقى عنصراً مستقلاً فوق الرسم: {id, s, x, y, fs, color} — الإحداثيات للزاوية العليا اليسرى بوحدات اللوحة
+let sel=null, editor=null;
+const LH=1.25, mctx=document.createElement('canvas').getContext('2d');
+const textFont = fs => `bold ${fs}px Tahoma, Arial, sans-serif`;
+function isRtl(str){ const m=str.match(/\p{L}/u); return !!m && /[\u0590-\u08FF\uFB1D-\uFEFC]/.test(m[0]); }
+function measure(t){ mctx.font=textFont(t.fs); const ls=t.s.split('\n'); return {w:Math.max(...ls.map(l=>mctx.measureText(l).width)), h:ls.length*t.fs*LH}; }
+function paintText(x,t){
+  const rtl=isRtl(t.s), w=measure(t).w, lh=t.fs*LH;
+  x.save(); x.font=textFont(t.fs); x.fillStyle=t.color; x.direction=rtl?'rtl':'ltr'; x.textAlign=rtl?'right':'left'; x.textBaseline='alphabetic';
+  const m=x.measureText('x'), a=m.fontBoundingBoxAscent, d=m.fontBoundingBoxDescent;
+  t.s.split('\n').forEach((l,i)=>x.fillText(l, rtl?t.x+w:t.x, t.y+i*lh+(lh-a-d)/2+a)); x.restore();
+}
+function selText(){ return sel ? sel.board.texts.find(t=>t.id===sel.id)||null : null; }
+function selectText(board,id){ const old=sel&&sel.board; sel=board?{board,id}:null; if(old&&old!==board) old.renderTexts(); if(board) board.renderTexts(); placeBar(); }
+function placeBar(){
+  const bar=$('txtBar'), t=selText(), d=t&&sel.board.layer.querySelector(`[data-id="${t.id}"]`), r=d&&d.getBoundingClientRect();
+  const v=r&&(sel.board===board ? {top:0,bottom:innerHeight} : $('pages').getBoundingClientRect());
+  if(!r || !r.width || editor || r.bottom<v.top || r.top>v.bottom){ bar.classList.add('hide'); return; }
+  bar.classList.remove('hide');
+  const min=document.querySelector('.bar').getBoundingClientRect().bottom+4;
+  let y=r.top-bar.offsetHeight-10; if(y<min) y=r.bottom+10;
+  bar.style.top=Math.max(min,Math.min(y,innerHeight-bar.offsetHeight-4))+'px';
+  bar.style.left=Math.max(4,Math.min(r.left+r.width/2-bar.offsetWidth/2, innerWidth-bar.offsetWidth-4))+'px';
+}
+function askText(board, p, old){
+  const t=$('txt'), k=board.scale(), r=board.c.getBoundingClientRect();
+  const color=old?old.color:$('color').value, fs=old?old.fs:(10+ +$('size').value*3)*k;
+  const ox=old?old.x:p.x, oy=old?old.y:p.y-fs*LH/2, oldW=old?measure(old).w:0;
+  t.value=old?old.s:''; t.style.color=color; t.style.fontSize=Math.max(16,Math.min(60,fs/k))+'px'; t.classList.remove('hide');
+  const fit=()=>{ t.style.width=t.style.height='0'; t.style.width=Math.max(160,t.scrollWidth+16)+'px'; t.style.height=Math.min(innerHeight*.5,t.scrollHeight+6)+'px';
+    const right=r.left+(ox+oldW)/k, w=t.offsetWidth, x=(t.value?isRtl(t.value):true)?right-w+8:r.left+ox/k-8;
+    t.style.left=Math.max(4,Math.min(x,innerWidth-w-4))+'px'; t.style.top=Math.max(4,Math.min(r.top+oy/k-4,innerHeight-t.offsetHeight-4))+'px'; };
+  const div=old&&board.layer.querySelector(`[data-id="${old.id}"]`); if(div) div.style.visibility='hidden';
+  editor = ok => {
+    editor=null; t.onkeydown=t.onblur=t.oninput=null; t.blur(); t.classList.add('hide'); if(div) div.style.visibility='';
+    const v=t.value.replace(/\s+$/,'');
+    if(!ok || (old ? v===old.s : !v)){ placeBar(); return; }
+    board.push(false);
+    if(!v){ board.texts=board.texts.filter(o=>o!==old); selectText(null); board.renderTexts(); }
+    else {
+      const n=old||{id:Date.now().toString(36)+Math.random().toString(36).slice(2,6), color, fs};
+      n.s=v; n.y=oy; n.x = isRtl(v) ? ox+oldW-measure(n).w : ox; // العربي ينمو لليسار والطرف الأيمن ثابت
+      if(!old) board.texts.push(n);
+      selectText(board,n.id);
+    }
     board.changed();
   };
-  t.onkeydown = ev => { if(ev.key==='Enter') done(true); if(ev.key==='Escape') done(false); };
-  t.onblur = () => done(true);
+  t.oninput=fit; fit(); placeBar(); t.focus(); setTimeout(()=>{ if(editor){ t.focus(); t.onblur=()=>editor&&editor(true); } },0);
+  t.onkeydown = ev => {
+    if(ev.isComposing) return;
+    if(ev.key==='Enter' && !ev.shiftKey){ ev.preventDefault(); editor(true); } else if(ev.key==='Escape') editor(false);
+  };
 }
+function editSelected(){ const t=selText(); if(t) askText(sel.board, null, t); }
+function changeSelected(fn){ const t=selText(); if(!t) return; const b=sel.board; b.push(false); fn(t,b); b.renderTexts(); b.changed(); }
+function deleteSelected(){ changeSelected((t,b)=>{ b.texts=b.texts.filter(o=>o!==t); sel=null; }); }
+function resizeSelected(f){ changeSelected(t=>{ const w=measure(t).w; t.fs=Math.max(8,Math.min(600,t.fs*f)); if(isRtl(t.s)) t.x+=w-measure(t).w; }); }
+function colorSelected(){ const c=$('color').value, t=selText(); if(t&&t.color!==c) changeSelected(o=>o.color=c); }
+addEventListener('scroll', placeBar, {passive:true}); addEventListener('resize', placeBar);
 
 // ═══ الأدوات والإعدادات ═══
 TOOLS.forEach(([id,ic,tt])=>{ const b=document.createElement('button'); b.className='tool'+(id===tool?' on':''); b.textContent=ic; b.title=tt; b.dataset.t=id; b.onclick=()=>setTool(id); $('tools').append(b); });
-COLORS.forEach(c=>{ const b=document.createElement('button'); b.className='sw'+(c===$('color').value?' on':''); b.style.background=c; b.onclick=()=>{ $('color').value=c; markColor(); }; $('swatches').insertBefore(b,$('color')); });
+COLORS.forEach(c=>{ const b=document.createElement('button'); b.className='sw'+(c===$('color').value?' on':''); b.style.background=c; b.onclick=()=>{ $('color').value=c; markColor(); colorSelected(); }; $('swatches').insertBefore(b,$('color')); });
 function markColor(){ document.querySelectorAll('.sw').forEach(s=>s.classList.toggle('on', s.style.background===hexToRgb($('color').value))); }
 function hexToRgb(h){ const n=parseInt(h.slice(1),16); return `rgb(${n>>16}, ${n>>8&255}, ${n&255})`; }
-$('color').oninput=markColor;
+$('color').oninput=markColor; $('color').onchange=colorSelected;
 $('size').oninput=()=>$('sizeLbl').textContent=$('size').value;
-function setTool(t){ tool=t; document.querySelectorAll('#tools .tool').forEach(b=>b.classList.toggle('on',b.dataset.t===t)); document.querySelectorAll('canvas.ink').forEach(c=>c.style.cursor = t==='text'?'text':'crosshair'); }
+function setTool(t){ if(editor) editor(true); tool=t; const tx=t==='text'||t==='select'; document.body.classList.toggle('txt-tool',tx); if(!tx) selectText(null); document.querySelectorAll('#tools .tool').forEach(b=>b.classList.toggle('on',b.dataset.t===t)); document.querySelectorAll('canvas.ink').forEach(c=>c.style.cursor = t==='text'?'text':t==='select'?'default':'crosshair'); }
 function toggleGrid(){ grid=!grid; $('gridBtn').classList.toggle('on',grid); document.querySelectorAll('.stage').forEach(s=>s.classList.toggle('grid',grid)); }
 function undo(){ active && active.doUndo(); }
 function redo(){ active && active.doRedo(); }
 function refreshUndo(){ $('undoBtn').disabled=!(active&&active.undo.length); $('redoBtn').disabled=!(active&&active.redo.length); }
 function clearActive(){ if(!active){ toast('ارسم أولاً على الصفحة التي تريد مسحها'); return; } if(confirm('مسح كل الرسم في هذه اللوحة/الصفحة؟')) active.clear(); }
 document.addEventListener('keydown', e=>{
-  if(e.target.tagName==='INPUT') return;
+  if(e.target.id==='txt' || (e.target.tagName==='INPUT' && !['range','color'].includes(e.target.type))) return;
+  if((e.key==='Delete'||e.key==='Backspace') && selText()){ e.preventDefault(); deleteSelected(); return; }
+  if(e.key==='Escape') selectText(null);
   const k=e.key.toLowerCase();
   if((e.ctrlKey||e.metaKey) && k==='z'){ e.preventDefault(); e.shiftKey?redo():undo(); }
   else if((e.ctrlKey||e.metaKey) && k==='y'){ e.preventDefault(); redo(); }
@@ -242,6 +348,7 @@ document.addEventListener('keydown', e=>{
 });
 
 function setMode(m){
+  if(editor) editor(true); selectText(null);
   mode=m;
   document.querySelectorAll('.mode').forEach(b=>b.classList.toggle('on',b.dataset.mode===m));
   $('mode-board').classList.toggle('hide',m!=='board'); $('mode-pdf').classList.toggle('hide',m!=='pdf');
@@ -254,22 +361,25 @@ function setMode(m){
 
 // ═══ لوحة الرسم الحر ═══
 const KEY='l7_wb_board', SAVED='l7_wb_saved';
-const board = new Board($('boardInk'), ()=>{ try{ localStorage.setItem(KEY, board.c.toDataURL()); }catch(e){} });
+const board = new Board($('boardInk'), ()=>{ try{ localStorage.setItem(KEY, board.c.toDataURL()); localStorage.setItem(KEY+'_texts', JSON.stringify(board.texts)); }catch(e){} });
 active = board;
-try{ const d=localStorage.getItem(KEY); if(d){ const i=new Image(); i.onload=()=>board.x.drawImage(i,0,0); i.src=d; } }catch(e){}
+try{ const d=localStorage.getItem(KEY); if(d){ const i=new Image(); i.onload=()=>board.x.drawImage(i,0,0); i.src=d; }
+  board.texts=JSON.parse(localStorage.getItem(KEY+'_texts')||'[]'); board.renderTexts(); }catch(e){}
 
-function flatten(ink, bg){
+function flatten(b, bg){
+  const ink=b.c;
   const c=document.createElement('canvas'); c.width=ink.width; c.height=ink.height; const x=c.getContext('2d');
-  x.fillStyle='#fff'; x.fillRect(0,0,c.width,c.height); if(bg) x.drawImage(bg,0,0,c.width,c.height); x.drawImage(ink,0,0); return c;
+  x.fillStyle='#fff'; x.fillRect(0,0,c.width,c.height); if(bg) x.drawImage(bg,0,0,c.width,c.height); x.drawImage(ink,0,0); b.drawTexts(x); return c;
 }
 function download(href,name){ const a=document.createElement('a'); a.href=href; a.download=name; document.body.append(a); a.click(); a.remove(); }
 function stamp(){ return new Date().toISOString().slice(0,16).replace(/[T:]/g,'-'); }
-function exportBoardPng(){ download(flatten(board.c).toDataURL('image/png'), `board-${stamp()}.png`); }
+function exportBoardPng(){ download(flatten(board).toDataURL('image/png'), `board-${stamp()}.png`); }
 
 function savedList(){ try{ return JSON.parse(localStorage.getItem(SAVED)||'[]'); }catch(e){ return []; } }
 function saveBoard(){
   const name=prompt('اسم الرسمة:', 'رسمة '+(savedList().length+1)); if(name===null) return;
-  const list=savedList(); list.unshift({name:name.trim()||'بدون اسم', time:new Date().toLocaleString('ar'), data:board.c.toDataURL()});
+  const th=document.createElement('canvas'); th.width=220; th.height=110; th.getContext('2d').drawImage(flatten(board),0,0,220,110);
+  const list=savedList(); list.unshift({name:name.trim()||'بدون اسم', time:new Date().toLocaleString('ar'), data:board.c.toDataURL(), texts:board.copyTexts(), thumb:th.toDataURL()});
   try{ localStorage.setItem(SAVED, JSON.stringify(list)); toast('💾 تم الحفظ'); }
   catch(e){ alert('مساحة التخزين في المتصفح ممتلئة. احذف بعض الرسومات المحفوظة أولاً.'); }
 }
@@ -280,10 +390,10 @@ function openSaved(){
   if(!list.length){ const p=document.createElement('p'); p.textContent='لا توجد رسومات محفوظة بعد.'; box.append(p); }
   list.forEach((it,i)=>{
     const row=document.createElement('div'); row.className='saved';
-    const img=new Image(); img.src=it.data;
+    const img=new Image(); img.src=it.thumb||it.data;
     const n=document.createElement('div'); n.className='n'; n.textContent=it.name; const s=document.createElement('small'); s.textContent=it.time; n.append(s);
     const open=document.createElement('button'); open.textContent='فتح'; open.className='prim';
-    open.onclick=()=>{ const im=new Image(); im.onload=()=>{ board.push(); board.x.clearRect(0,0,board.c.width,board.c.height); board.x.drawImage(im,0,0); board.changed(); m.remove(); toast('تم فتح '+it.name); }; im.src=it.data; };
+    open.onclick=()=>{ const im=new Image(); im.onload=()=>{ board.push(); board.x.clearRect(0,0,board.c.width,board.c.height); board.x.drawImage(im,0,0); board.texts=(it.texts||[]).map(t=>({...t})); selectText(null); board.renderTexts(); board.changed(); m.remove(); toast('تم فتح '+it.name); }; im.src=it.data; };
     const del=document.createElement('button'); del.textContent='🗑'; del.onclick=()=>{ if(!confirm('حذف '+it.name+'؟')) return; list.splice(i,1); localStorage.setItem(SAVED,JSON.stringify(list)); m.remove(); openSaved(); };
     row.append(img,n,open,del); box.append(row);
   });
@@ -304,7 +414,7 @@ function sizePages(){ const pg=$('pages'); pg.style.height = pdfBoards.length ? 
 function layoutPages(){
   const w=baseWidth()*zoom;
   document.querySelectorAll('#pages .page').forEach(p=>p.style.width=w+'px');
-  $('zoomLbl').textContent=Math.round(zoom*100)+'%';
+  $('zoomLbl').textContent=Math.round(zoom*100)+'%'; placeBar();
 }
 function zoomBy(f){ setZoom(zoom*f); }
 // يحافظ على النقطة تحت المؤشر (أو منتصف الشاشة) ثابتة أثناء التكبير
@@ -315,7 +425,7 @@ function setZoom(z, cx, cy){
   cx = cx==null ? pg.clientWidth/2 : cx-r.left; cy = cy==null ? pg.clientHeight/2 : cy-r.top;
   const ax=pg.scrollLeft+cx, ay=pg.scrollTop+cy, k=z/zoom;
   zoom=z; layoutPages();
-  pg.scrollLeft=ax*k-cx; pg.scrollTop=ay*k-cy;
+  pg.scrollLeft=ax*k-cx; pg.scrollTop=ay*k-cy; placeBar();
   scheduleSharpen();
 }
 $('pages').addEventListener('wheel', e=>{
@@ -353,7 +463,7 @@ addEventListener('resize', ()=>{ if(pdfBoards.length){ sizePages(); layoutPages(
 // عند التكبير تُرسم الصفحات الظاهرة فقط بدقة أعلى، والصورة الأساسية تبقى للرسم والحفظ
 let sharpenT=null;
 function scheduleSharpen(){ clearTimeout(sharpenT); sharpenT=setTimeout(sharpenVisible, 250); }
-$('pages').addEventListener('scroll', ()=>{ if(zoom>1) scheduleSharpen(); });
+$('pages').addEventListener('scroll', ()=>{ placeBar(); if(zoom>1) scheduleSharpen(); });
 function sharpenVisible(){
   const view=$('pages').getBoundingClientRect(), dpr=window.devicePixelRatio||1;
   pdfBoards.forEach((b,i)=>{
@@ -385,7 +495,7 @@ async function openPdf(file){
   try{
     pdfDoc = await pdfjsLib.getDocument({data: new Uint8Array(await file.arrayBuffer())}).promise;
     pdfFileName=file.name; $('pdfName').textContent=file.name;
-    const wrap=$('pages'); wrap.innerHTML=''; pdfBoards=[]; pdfBgs=[]; pdfSizes=[]; pdfPages=[]; pdfHi=[]; zoom=1;
+    const wrap=$('pages'); wrap.innerHTML=''; pdfBoards=[]; pdfBgs=[]; pdfSizes=[]; pdfPages=[]; pdfHi=[]; zoom=1; selectText(null);
     for(let i=1;i<=pdfDoc.numPages;i++){
       busy.textContent=`⏳ صفحة ${i} من ${pdfDoc.numPages}…`;
       const page=await pdfDoc.getPage(i), base=page.getViewport({scale:1}), vp=page.getViewport({scale:RENDER_SCALE});
@@ -405,6 +515,7 @@ async function openPdf(file){
 }
 
 async function exportPdf(){
+  if(editor) editor(true);
   if(!pdfBoards.length) return;
   const busy=document.createElement('div'); busy.className='busy'; busy.textContent='⏳ جارٍ تجهيز PDF…'; document.body.append(busy);
   try{
@@ -414,7 +525,7 @@ async function exportPdf(){
       busy.textContent=`⏳ صفحة ${i+1} من ${pdfBoards.length}…`; await new Promise(r=>setTimeout(r));
       const [w,h]=pdfSizes[i], o = w>h ? 'l':'p';
       if(!out) out=new jsPDF({orientation:o, unit:'pt', format:[w,h], compress:true}); else out.addPage([w,h], o);
-      out.addImage(flatten(pdfBoards[i].c, pdfBgs[i]).toDataURL('image/jpeg',.9), 'JPEG', 0, 0, w, h);
+      out.addImage(flatten(pdfBoards[i], pdfBgs[i]).toDataURL('image/jpeg',.9), 'JPEG', 0, 0, w, h);
     }
     const url=URL.createObjectURL(out.output('blob'));
     download(url, pdfFileName.replace(/\.pdf$/i,'')+'-annotated.pdf'); setTimeout(()=>URL.revokeObjectURL(url), 2000);
